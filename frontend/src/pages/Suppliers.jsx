@@ -99,21 +99,37 @@ export default function Suppliers() {
   const showClearFilters = Boolean(searchInput || debouncedSearch)
 
   const { data, loading, error, reload } = useApiResource(
-    (signal) =>
-      getSuppliers({
+    async (signal) => {
+      const result = await getSuppliers({
         page,
         pageSize: PAGE_SIZE,
         search: debouncedSearch || undefined,
         signal,
-      }),
+      })
+      const lastPage = Math.max(1, result.pages || 0)
+      if (!signal?.aborted && page > lastPage) {
+        setPage(lastPage)
+      }
+      return result
+    },
     `suppliers-${page}-${debouncedSearch}`,
   )
 
   const suppliers = data?.items || []
   const total = data?.total || 0
   const pages = data?.pages || 0
-  const firstItem = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1
-  const lastItem = Math.min(page * PAGE_SIZE, total)
+  const lastValidPage = Math.max(1, pages)
+  const outOfRange = Boolean(data) && page > lastValidPage
+  const currentPage = data?.page ?? page
+  const pageSize = data?.page_size ?? PAGE_SIZE
+  const firstItem =
+    total === 0 || suppliers.length === 0
+      ? 0
+      : (currentPage - 1) * pageSize + 1
+  const lastItem =
+    total === 0 || suppliers.length === 0
+      ? 0
+      : Math.min(currentPage * pageSize, total)
 
   const refreshList = () => {
     if (hasAppliedFilters && page > 1) setPage(1)
@@ -272,7 +288,7 @@ export default function Suppliers() {
 
       {/* Supplier list */}
       <section className="stagger-item" style={{ '--stagger-index': 2 }}>
-        {loading ? (
+        {loading || (outOfRange && total > 0 && suppliers.length === 0) ? (
           <div aria-busy="true" aria-label="Loading suppliers">
             <SupplierListSkeleton />
           </div>
@@ -471,7 +487,9 @@ export default function Suppliers() {
                 <div className="flex items-center gap-1 self-start sm:self-auto">
                   <button
                     type="button"
-                    onClick={() => goToPage(page - 1)}
+                    onClick={() =>
+                      goToPage(Math.max(1, Math.min(lastValidPage, page - 1)))
+                    }
                     disabled={page <= 1}
                     className={pagerButton}
                     aria-label="Previous page"
@@ -480,11 +498,13 @@ export default function Suppliers() {
                     Previous
                   </button>
                   <span className="px-2 text-xs tabular-nums text-slate-500">
-                    Page {formatNumber(page)} of {formatNumber(pages)}
+                    Page {formatNumber(currentPage)} of {formatNumber(pages)}
                   </span>
                   <button
                     type="button"
-                    onClick={() => goToPage(page + 1)}
+                    onClick={() =>
+                      goToPage(Math.min(lastValidPage, page + 1))
+                    }
                     disabled={page >= pages}
                     className={pagerButton}
                     aria-label="Next page"

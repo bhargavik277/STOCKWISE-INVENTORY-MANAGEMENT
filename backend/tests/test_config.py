@@ -474,3 +474,225 @@ def test_health_includes_details_in_development(
         unavailable_body
     )
     assert "internal database failure detail" not in unavailable.text
+
+
+# --- Production configuration hardening ---
+
+
+def set_production_env(monkeypatch: pytest.MonkeyPatch, **overrides: str) -> None:
+    values = {
+        "ENVIRONMENT": "production",
+        "DEBUG": "false",
+        "CORS_ORIGINS": "https://stockwise.example.com",
+        "ALLOW_PUBLIC_REGISTRATION": "false",
+        "REDIS_URL": "rediss://redis.example.com:6379/0",
+    }
+    values.update(overrides)
+    set_valid_env(monkeypatch, **values)
+
+
+def test_production_remote_redis_requires_tls(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret_url = "redis://user:supersecret@redis.example.com:6379/0"
+    set_production_env(monkeypatch, REDIS_URL=secret_url)
+
+    with pytest.raises(RuntimeError, match="rediss://") as exc:
+        get_settings()
+
+    assert "supersecret" not in str(exc.value)
+    assert "redis.example.com" not in str(exc.value)
+
+
+def test_production_remote_rediss_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_production_env(monkeypatch)
+
+    assert get_settings().REDIS_URL.startswith("rediss://")
+
+
+def test_production_loopback_redis_without_tls_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_production_env(monkeypatch, REDIS_URL="redis://localhost:6379/0")
+
+    assert get_settings().is_production is True
+
+
+def test_development_remote_redis_without_tls_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_valid_env(monkeypatch, REDIS_URL="redis://redis.example.com:6379/0")
+
+    assert get_settings().REDIS_URL == "redis://redis.example.com:6379/0"
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://stockwise.example.com",
+        "https://localhost",
+        "https://localhost:5173",
+        "https://app.localhost",
+        "https://127.0.0.1",
+        "https://127.0.0.1:5173",
+        "https://[::1]:5173",
+        "https://0.0.0.0",
+        "null",
+    ],
+)
+def test_production_cors_rejects_unsafe_origins(
+    monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    set_production_env(monkeypatch, CORS_ORIGINS=origin)
+
+    with pytest.raises(RuntimeError, match="CORS_ORIGINS") as exc:
+        get_settings()
+
+    if origin != "null":
+        assert origin not in str(exc.value)
+
+
+def test_production_requires_explicit_cors_origins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_production_env(monkeypatch, CORS_ORIGINS="")
+
+    with pytest.raises(RuntimeError, match="CORS_ORIGINS is required in production"):
+        get_settings()
+
+
+def test_production_cors_rejects_origin_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_production_env(monkeypatch, CORS_ORIGINS="https://stockwise.example.com/")
+
+    with pytest.raises(RuntimeError, match="CORS_ORIGINS"):
+        get_settings()
+
+
+def test_identical_secrets_rejected_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_production_env(
+        monkeypatch,
+        JWT_SECRET_KEY=STRONG_SECRET,
+        RATE_LIMIT_EMAIL_KEY_SECRET=STRONG_SECRET,
+    )
+
+    with pytest.raises(RuntimeError, match="must be different") as exc:
+        get_settings()
+
+    assert STRONG_SECRET not in str(exc.value)
+
+
+def test_identical_secrets_allowed_in_development(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_valid_env(
+        monkeypatch,
+        JWT_SECRET_KEY=STRONG_SECRET,
+        RATE_LIMIT_EMAIL_KEY_SECRET=STRONG_SECRET,
+    )
+
+    assert get_settings().is_production is False
+
+
+@pytest.mark.parametrize("minutes", ["0", "-1", "-30"])
+def test_non_positive_token_lifetime_rejected(
+    monkeypatch: pytest.MonkeyPatch, minutes: str
+) -> None:
+    set_valid_env(monkeypatch, ACCESS_TOKEN_EXPIRE_MINUTES=minutes)
+
+    with pytest.raises(RuntimeError, match="ACCESS_TOKEN_EXPIRE_MINUTES"):
+        get_settings()
+
+
+@pytest.mark.parametrize("minutes", ["1", "4", "1441", "100000"])
+def test_production_token_lifetime_outside_range_rejected(
+    monkeypatch: pytest.MonkeyPatch, minutes: str
+) -> None:
+    set_production_env(monkeypatch, ACCESS_TOKEN_EXPIRE_MINUTES=minutes)
+
+    with pytest.raises(
+        RuntimeError, match="ACCESS_TOKEN_EXPIRE_MINUTES must be between"
+    ):
+        get_settings()
+
+
+@pytest.mark.parametrize("minutes", ["5", "30", "1440"])
+def test_production_token_lifetime_in_range_accepted(
+    monkeypatch: pytest.MonkeyPatch, minutes: str
+) -> None:
+    set_production_env(monkeypatch, ACCESS_TOKEN_EXPIRE_MINUTES=minutes)
+
+    assert get_settings().ACCESS_TOKEN_EXPIRE_MINUTES == int(minutes)
+
+
+def test_development_token_lifetime_positive_values_preserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_valid_env(monkeypatch, ACCESS_TOKEN_EXPIRE_MINUTES="1")
+
+    assert get_settings().ACCESS_TOKEN_EXPIRE_MINUTES == 1
+
+
+# --- Security headers ---
+
+
+def test_security_headers_added_in_development(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = make_app(monkeypatch)
+    with TestClient(app) as client:
+        response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.headers.get("x-content-type-options") == "nosniff"
+    assert (
+        response.headers.get("referrer-policy")
+        == "strict-origin-when-cross-origin"
+    )
+    assert response.headers.get("x-frame-options") == "DENY"
+    assert response.headers.get("permissions-policy") == (
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    )
+    assert "strict-transport-security" not in response.headers
+
+
+def test_security_headers_hsts_only_for_production_https(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def production_app():
+        set_production_env(monkeypatch)
+        return create_app(get_settings())
+
+    with TestClient(production_app()) as http_client:
+        http_response = http_client.get("/")
+    with TestClient(production_app(), base_url="https://testserver") as https_client:
+        https_response = https_client.get("/")
+
+    assert "strict-transport-security" not in http_response.headers
+    assert https_response.headers.get("strict-transport-security") == (
+        "max-age=31536000; includeSubDomains"
+    )
+    assert https_response.headers.get("x-content-type-options") == "nosniff"
+    assert https_response.headers.get("x-frame-options") == "DENY"
+
+
+def test_security_headers_hsts_for_forwarded_https_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_production_env(monkeypatch)
+    app = create_app(get_settings())
+    with TestClient(app) as client:
+        response = client.get("/", headers={"X-Forwarded-Proto": "https"})
+
+    assert response.headers.get("strict-transport-security") == (
+        "max-age=31536000; includeSubDomains"
+    )
+
+
+def test_security_headers_not_added_to_hsts_in_development_https(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = make_app(monkeypatch)
+    with TestClient(app, base_url="https://testserver") as client:
+        response = client.get("/")
+
+    assert "strict-transport-security" not in response.headers

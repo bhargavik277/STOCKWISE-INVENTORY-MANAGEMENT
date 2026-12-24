@@ -208,4 +208,134 @@ describe('StockMovements page', () => {
     expect(await screen.findByText('Stock in recorded')).toBeInTheDocument()
     expect(postCalls()).toHaveLength(1)
   })
+
+  it('does not display creator email even if full_name is missing', async () => {
+    mockFetch(async (url, options = {}) => {
+      const { pathname } = parseCall(url)
+      const method = options.method || 'GET'
+      if (method === 'GET' && pathname === '/api/v1/products') {
+        return jsonResponse(paged([product()], { pageSize: 100 }))
+      }
+      if (method === 'GET' && pathname === '/api/v1/stock/low-stock') {
+        return jsonResponse(paged([], { pageSize: 5, total: 0, pages: 0 }))
+      }
+      if (method === 'GET' && pathname === '/api/v1/stock/movements') {
+        return jsonResponse(
+          paged([
+            movement({
+              created_by_user: { id: 1, full_name: '', email: 'secret@example.com' },
+            }),
+          ]),
+        )
+      }
+      return apiError(404, 'Not found')
+    })
+    renderWithProviders(<StockMovements />, { user: staffUser })
+
+    expect(await screen.findByText('PO-1', { selector: 'dd' })).toBeInTheDocument()
+    expect(screen.getAllByText('Unknown user').length).toBeGreaterThan(0)
+    expect(screen.queryByText('secret@example.com')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('secret@example.com')).not.toBeInTheDocument()
+  })
+
+  it('clamps movement pagination back to the last valid page when an out-of-range page is returned', async () => {
+    const user = setupUser()
+    const requestedPages = []
+    const page1Items = Array.from({ length: 10 }, (_, index) =>
+      movement({
+        id: index + 1,
+        reference_number: `PO-P1-${index + 1}`,
+      }),
+    )
+
+    mockFetch(async (url, options = {}) => {
+      const { pathname, params } = parseCall(url)
+      const method = options.method || 'GET'
+      if (method === 'GET' && pathname === '/api/v1/products') {
+        return jsonResponse(paged([product()], { pageSize: 100 }))
+      }
+      if (method === 'GET' && pathname === '/api/v1/stock/low-stock') {
+        return jsonResponse(paged([], { pageSize: 5, total: 0, pages: 0 }))
+      }
+      if (method === 'GET' && pathname === '/api/v1/stock/movements') {
+        const reqPage = Number(params.get('page') || 1)
+        requestedPages.push(reqPage)
+        if (reqPage === 2) {
+          // Simulate total shrinking to 10 before page 2 loads.
+          return jsonResponse(
+            paged([], {
+              page: 2,
+              pageSize: 10,
+              total: 10,
+              pages: 1,
+            }),
+          )
+        }
+        return jsonResponse(
+          paged(page1Items, {
+            page: 1,
+            pageSize: 10,
+            total: requestedPages.includes(2) ? 10 : 11,
+            pages: requestedPages.includes(2) ? 1 : 2,
+          }),
+        )
+      }
+      return apiError(404, 'Not found')
+    })
+
+    renderWithProviders(<StockMovements />, { user: staffUser })
+
+    expect(
+      await screen.findByText('PO-P1-1', { selector: 'dd' }),
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Next movements page' }),
+    )
+
+    await waitFor(() => {
+      expect(requestedPages).toEqual([1, 2, 1])
+    })
+    expect(
+      await screen.findByText('PO-P1-1', { selector: 'dd' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Showing 11–10/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('No stock movements yet'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Next movements page' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows zero-result empty states without pagination controls', async () => {
+    mockFetch(async (url, options = {}) => {
+      const { pathname } = parseCall(url)
+      const method = options.method || 'GET'
+      if (method === 'GET' && pathname === '/api/v1/products') {
+        return jsonResponse(paged([], { pageSize: 100, total: 0, pages: 0 }))
+      }
+      if (method === 'GET' && pathname === '/api/v1/stock/low-stock') {
+        return jsonResponse(paged([], { pageSize: 5, total: 0, pages: 0 }))
+      }
+      if (method === 'GET' && pathname === '/api/v1/stock/movements') {
+        return jsonResponse(paged([], { pageSize: 10, total: 0, pages: 0 }))
+      }
+      return apiError(404, 'Not found')
+    })
+
+    renderWithProviders(<StockMovements />, { user: staffUser })
+
+    expect(
+      await screen.findByText('All products have enough stock'),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('No stock movements yet'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Next movements page' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Next low-stock page' }),
+    ).not.toBeInTheDocument()
+  })
 })

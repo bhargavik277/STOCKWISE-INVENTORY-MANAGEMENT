@@ -161,12 +161,18 @@ export default function StockMovements() {
     error: lowError,
     reload: reloadLowStock,
   } = useApiResource(
-    (signal) =>
-      getLowStock({
+    async (signal) => {
+      const result = await getLowStock({
         page: lowStockPage,
         pageSize: LOW_STOCK_PAGE_SIZE,
         signal,
-      }),
+      })
+      const lastPage = Math.max(1, result.pages || 0)
+      if (!signal?.aborted && lowStockPage > lastPage) {
+        setLowStockPage(lastPage)
+      }
+      return result
+    },
     `stock-low-stock-${lowStockPage}`,
   )
 
@@ -182,11 +188,11 @@ export default function StockMovements() {
     error,
     reload,
   } = useApiResource(
-    (signal) => {
+    async (signal) => {
       if (dateError) {
-        return Promise.reject(Object.assign(new Error(dateError), { status: 422 }))
+        throw Object.assign(new Error(dateError), { status: 422 })
       }
-      return getStockMovements({
+      const result = await getStockMovements({
         page,
         pageSize: MOVEMENTS_PAGE_SIZE,
         productId: productFilter ? Number(productFilter) : undefined,
@@ -195,6 +201,11 @@ export default function StockMovements() {
         endDate: endDate ? `${endDate}T23:59:59.999Z` : undefined,
         signal,
       })
+      const lastPage = Math.max(1, result.pages || 0)
+      if (!signal?.aborted && page > lastPage) {
+        setPage(lastPage)
+      }
+      return result
     },
     `stock-movements-${page}-${productFilter}-${typeFilter}-${startDate}-${endDate}`,
   )
@@ -235,18 +246,32 @@ export default function StockMovements() {
   const lowItems = lowData?.items || []
   const lowTotal = lowData?.total || 0
   const lowPages = lowData?.pages || 0
+  const lowLastPage = Math.max(1, lowPages)
+  const lowOutOfRange =
+    Boolean(lowData) && lowStockPage > lowLastPage
   const lowStart =
-    lowData && lowTotal ? (lowData.page - 1) * lowData.page_size + 1 : 0
-  const lowEnd = lowData ? Math.min(lowData.page * lowData.page_size, lowTotal) : 0
+    lowData && lowTotal > 0 && lowItems.length > 0
+      ? (lowData.page - 1) * lowData.page_size + 1
+      : 0
+  const lowEnd =
+    lowData && lowTotal > 0 && lowItems.length > 0
+      ? Math.min(lowData.page * lowData.page_size, lowTotal)
+      : 0
 
   const movements = data?.items || []
   const movementTotal = data?.total || 0
   const movementPages = data?.pages || 0
+  const movementLastPage = Math.max(1, movementPages)
+  const movementOutOfRange =
+    Boolean(data) && page > movementLastPage
   const movementStart =
-    data && movementTotal ? (data.page - 1) * data.page_size + 1 : 0
-  const movementEnd = data
-    ? Math.min(data.page * data.page_size, movementTotal)
-    : 0
+    data && movementTotal > 0 && movements.length > 0
+      ? (data.page - 1) * data.page_size + 1
+      : 0
+  const movementEnd =
+    data && movementTotal > 0 && movements.length > 0
+      ? Math.min(data.page * data.page_size, movementTotal)
+      : 0
 
   const lowErrorMessage = lowError
     ? getApiErrorMessage(lowError, 'Could not load low-stock products.')
@@ -328,7 +353,7 @@ export default function StockMovements() {
         </div>
 
         <div className="mt-3">
-          {lowLoading ? (
+          {lowLoading || (lowOutOfRange && lowTotal > 0 && lowItems.length === 0) ? (
             <div aria-busy="true" aria-label="Loading low-stock products">
               <LowStockSkeleton />
             </div>
@@ -447,7 +472,9 @@ export default function StockMovements() {
                     <button
                       type="button"
                       onClick={() =>
-                        setLowStockPage((current) => Math.max(1, current - 1))
+                        setLowStockPage((current) =>
+                          Math.max(1, Math.min(lowLastPage, current - 1)),
+                        )
                       }
                       disabled={lowStockPage <= 1}
                       className={pagerButton}
@@ -634,7 +661,10 @@ export default function StockMovements() {
                 Clear dates
               </button>
             </div>
-          ) : loading ? (
+          ) : loading ||
+            (movementOutOfRange &&
+              movementTotal > 0 &&
+              movements.length === 0) ? (
             <div aria-busy="true" aria-label="Loading stock movements">
               <MovementSkeleton />
             </div>
@@ -652,7 +682,7 @@ export default function StockMovements() {
                 Try again
               </button>
             </div>
-          ) : movementTotal === 0 ? (
+          ) : movementTotal === 0 || movements.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
               <span className="grid size-11 place-items-center rounded-full bg-slate-100 text-slate-500">
                 {hasFilters ? (
@@ -700,11 +730,8 @@ export default function StockMovements() {
                   const notes = movement.notes ?? movement.note ?? null
                   const reference = movement.reference_number || null
                   const recordedBy =
-                    movement.created_by_user?.full_name ||
-                    movement.created_by_user?.email ||
-                    'Unknown user'
-                  const recordedByTitle =
-                    movement.created_by_user?.email || recordedBy
+                    movement.created_by_user?.full_name || 'Unknown user'
+                  const recordedByTitle = recordedBy
                   return (
                     <li
                       key={movement.id}
@@ -826,7 +853,9 @@ export default function StockMovements() {
                     <button
                       type="button"
                       onClick={() =>
-                        setPage((current) => Math.max(1, current - 1))
+                        setPage((current) =>
+                          Math.max(1, Math.min(movementLastPage, current - 1)),
+                        )
                       }
                       disabled={page <= 1}
                       className={pagerButton}

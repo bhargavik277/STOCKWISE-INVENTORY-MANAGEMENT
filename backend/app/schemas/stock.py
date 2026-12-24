@@ -45,13 +45,12 @@ class MovementProductRead(BaseModel):
 
 
 class MovementCreatorRead(BaseModel):
-    """User summary shown with a stock movement."""
+    """Safe user summary shown with a stock movement. No email or secret fields."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     full_name: str
-    email: str
 
 
 class StockMovementRead(BaseModel):

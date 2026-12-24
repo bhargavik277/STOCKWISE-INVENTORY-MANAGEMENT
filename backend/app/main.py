@@ -17,6 +17,21 @@ logger = logging.getLogger(__name__)
 # Methods and headers used by the Stockwise frontend.
 CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 CORS_HEADERS = ["Accept", "Authorization", "Content-Type"]
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+}
+HSTS_HEADER_VALUE = "max-age=31536000; includeSubDomains"
+
+
+def _is_https_request(request: Request) -> bool:
+    """Treat the request as HTTPS when direct or behind a TLS proxy."""
+    if request.url.scheme == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    return forwarded_proto.split(",", 1)[0].strip().lower() == "https"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -67,6 +82,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=CORS_METHODS,
         allow_headers=CORS_HEADERS,
     )
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        for header_name, header_value in SECURITY_HEADERS.items():
+            if header_name not in response.headers:
+                response.headers[header_name] = header_value
+        if production and _is_https_request(request):
+            if "Strict-Transport-Security" not in response.headers:
+                response.headers["Strict-Transport-Security"] = HSTS_HEADER_VALUE
+        return response
 
     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 

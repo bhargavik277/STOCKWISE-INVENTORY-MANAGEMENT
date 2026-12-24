@@ -1,7 +1,13 @@
+import importlib.util
 from decimal import Decimal
+from pathlib import Path
 
+import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.product import Product
@@ -152,6 +158,180 @@ def test_create_product_rejects_duplicate_sku(
     assert different_case.status_code == 409
 
 
+def test_database_blocks_duplicate_normalized_product_skus(
+    client: TestClient, admin_headers: dict, db_session: Session
+) -> None:
+    created = client.post(
+        PRODUCTS_URL, json=product_payload("SKU-DB-1"), headers=admin_headers
+    )
+    assert created.status_code == 201
+
+    # Bypass API validation and service checks to test the DB unique index directly.
+    for duplicate_sku in ("SKU-DB-1", "sku-db-1", "  sku-db-1  "):
+        db_session.add(
+            Product(
+                name="Duplicate SKU Product",
+                sku=duplicate_sku,
+                unit_price=Decimal("1.00"),
+                quantity_on_hand=0,
+                reorder_level=0,
+            )
+        )
+        with pytest.raises(IntegrityError) as exc_info:
+            db_session.commit()
+        diag = getattr(exc_info.value.orig, "diag", None)
+        if diag is not None and diag.constraint_name is not None:
+            assert diag.constraint_name == "uq_products_sku_normalized"
+        db_session.rollback()
+
+    count = (
+        db_session.scalar(
+            select(func.count())
+            .select_from(Product)
+            .where(func.lower(func.btrim(Product.sku)) == "sku-db-1")
+        )
+        or 0
+    )
+    assert count == 1
+
+
+def test_service_rejects_duplicate_sku_when_existing_row_has_whitespace(
+    client: TestClient, admin_headers: dict, db_session: Session
+) -> None:
+    # Simulate a legacy or direct-SQL row with surrounding whitespace and lowercase.
+    db_session.add(
+        Product(
+            name="Legacy Product",
+            sku="  raw-sku-1  ",
+            unit_price=Decimal("10.00"),
+            quantity_on_hand=0,
+            reorder_level=0,
+        )
+    )
+    db_session.commit()
+
+    response = client.post(
+        PRODUCTS_URL, json=product_payload("RAW-SKU-1"), headers=admin_headers
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "A product with this SKU already exists."
+
+
+def test_create_product_does_not_mask_unrelated_integrity_error(
+    client: TestClient, admin_headers: dict, db_session: Session
+) -> None:
+    def fail_with_other_constraint(session, flush_context, instances):
+        if any(isinstance(obj, Product) for obj in session.new):
+            raise IntegrityError(
+                "INSERT INTO products",
+                {},
+                Exception('violates check constraint "ck_products_unit_price_non_negative"'),
+            )
+
+    event.listen(db_session, "before_flush", fail_with_other_constraint)
+    try:
+        with pytest.raises(IntegrityError, match="ck_products_unit_price_non_negative"):
+            client.post(
+                PRODUCTS_URL,
+                json=product_payload("MASK-1"),
+                headers=admin_headers,
+            )
+    finally:
+        event.remove(db_session, "before_flush", fail_with_other_constraint)
+
+
+def _load_sku_migration():
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "versions"
+        / "8b4d0f6e2a31_enforce_unique_normalized_product_skus.py"
+    )
+    spec = importlib.util.spec_from_file_location("sku_migration", migration_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_migration_sku_uniqueness_preflight_blocks_collisions(
+    db_session: Session,
+) -> None:
+    migration = _load_sku_migration()
+    connection = db_session.connection()
+
+    with Operations.context(MigrationContext.configure(connection)):
+        migration.downgrade()
+        # Insert two rows that differ only by case and outer whitespace.
+        connection.execute(
+            text(
+                "INSERT INTO products (name, sku, unit_price, quantity_on_hand, reorder_level) "
+                "VALUES ('One', 'mig-dup', 1.00, 0, 0), ('Two', '  MIG-DUP  ', 1.00, 0, 0)"
+            )
+        )
+        with pytest.raises(RuntimeError, match="mig-dup"):
+            migration.upgrade()
+
+    # Outer db_session fixture rolls back all rows and DDL cleanly.
+
+
+def test_migration_sku_uniqueness_downgrade_and_upgrade_roundtrip(
+    db_session: Session,
+) -> None:
+    migration = _load_sku_migration()
+    connection = db_session.connection()
+
+    with Operations.context(MigrationContext.configure(connection)):
+        migration.downgrade()
+        constraints = set(
+            connection.scalars(
+                text(
+                    "SELECT conname FROM pg_constraint "
+                    "WHERE conrelid = 'products'::regclass AND contype = 'u'"
+                )
+            )
+        )
+        assert "uq_products_sku" in constraints
+
+        indexes = set(
+            connection.scalars(
+                text("SELECT indexname FROM pg_indexes WHERE tablename = 'products'")
+            )
+        )
+        assert "uq_products_sku_normalized" not in indexes
+        assert "ix_products_sku" not in indexes
+
+        migration.upgrade()
+        constraints_after = set(
+            connection.scalars(
+                text(
+                    "SELECT conname FROM pg_constraint "
+                    "WHERE conrelid = 'products'::regclass AND contype = 'u'"
+                )
+            )
+        )
+        assert "uq_products_sku" not in constraints_after
+
+        index_def = connection.scalar(
+            text(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE tablename = 'products' AND indexname = 'uq_products_sku_normalized'"
+            )
+        )
+        assert index_def is not None
+        assert "UNIQUE INDEX uq_products_sku_normalized" in index_def
+        assert "lower(btrim((sku)::text))" in index_def
+
+        indexes_after = set(
+            connection.scalars(
+                text("SELECT indexname FROM pg_indexes WHERE tablename = 'products'")
+            )
+        )
+        assert "ix_products_sku" in indexes_after
+
+    # Outer db_session fixture rolls back cleanly.
+
+
 def test_create_product_rejects_invalid_values(
     client: TestClient, admin_headers: dict
 ) -> None:
@@ -253,6 +433,15 @@ def test_list_products_pagination(
     ).json()
     assert beyond["total"] == 5
     assert beyond["items"] == []
+
+    huge_page = client.get(
+        f"{PRODUCTS_URL}?page=100000000000000000000&page_size=2",
+        headers=admin_headers,
+    )
+    assert huge_page.status_code == 200
+    assert huge_page.json()["total"] == 5
+    assert huge_page.json()["pages"] == 3
+    assert huge_page.json()["items"] == []
 
 
 def test_list_products_rejects_bad_pagination(
@@ -487,18 +676,34 @@ def test_update_product_errors(
     )
     assert missing.status_code == 404
 
-    # Duplicate SKU of another product.
+    # Duplicate SKU of another product (exact, different case, and whitespace).
     duplicate = client.put(
         f"{PRODUCTS_URL}/{second['id']}", json=good, headers=admin_headers
     )
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"] == "A product with this SKU already exists."
 
-    # Keeping its own SKU is fine.
+    duplicate_case = client.put(
+        f"{PRODUCTS_URL}/{second['id']}",
+        json={**good, "sku": "  err-1  "},
+        headers=admin_headers,
+    )
+    assert duplicate_case.status_code == 409
+    assert duplicate_case.json()["detail"] == "A product with this SKU already exists."
+
+    # Keeping its own SKU (including different case/whitespace) is fine.
     own_sku = client.put(
         f"{PRODUCTS_URL}/{first['id']}", json=good, headers=admin_headers
     )
     assert own_sku.status_code == 200
+
+    own_sku_normalized = client.put(
+        f"{PRODUCTS_URL}/{first['id']}",
+        json={**good, "sku": "  err-1  "},
+        headers=admin_headers,
+    )
+    assert own_sku_normalized.status_code == 200
+    assert own_sku_normalized.json()["sku"] == "ERR-1"
 
     supplier = make_supplier(db_session)
 

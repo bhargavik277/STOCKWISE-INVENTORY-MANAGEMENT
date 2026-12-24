@@ -610,7 +610,11 @@ class ResilientRateLimiter:
         self._last_error_log: float | None = None
         self._log_lock = threading.Lock()
 
-    def _log_unavailable(self) -> None:
+    def _log_unavailable(
+        self,
+        operation: str = "unknown",
+        error_type: str = "unknown",
+    ) -> None:
         now = self._clock()
         with self._log_lock:
             if (
@@ -620,16 +624,28 @@ class ResilientRateLimiter:
             ):
                 return
             self._last_error_log = now
-        # Fixed message only: never log Redis URLs, credentials or user data.
-        logger.warning("rate_limiter_storage_unavailable fallback=memory")
+        # Fixed fields only: never log Redis URLs, credentials, tokens or
+        # user data. The exception message is intentionally not logged.
+        logger.warning(
+            "rate_limiter_storage_unavailable fallback=memory operation=%s "
+            "error_type=%s",
+            operation,
+            error_type,
+            extra={
+                "event": "rate_limiter_storage_unavailable",
+                "fallback": "memory",
+                "operation": operation,
+                "error_type": error_type,
+            },
+        )
 
     def _call_primary(self, method_name: str, *args: Any) -> Any:
         try:
             return getattr(self._primary, method_name)(*args)
         except RateLimiterConfigurationError:
             raise
-        except Exception:
-            self._log_unavailable()
+        except Exception as exc:
+            self._log_unavailable(method_name, type(exc).__name__)
             return getattr(self._fallback, method_name)(*args)
 
     def consume(self, key: str, limit: int, window_seconds: int) -> RateLimitDecision:
@@ -658,8 +674,8 @@ class ResilientRateLimiter:
             self._primary.reset(key)
         except RateLimiterConfigurationError:
             raise
-        except Exception:
-            self._log_unavailable()
+        except Exception as exc:
+            self._log_unavailable("reset", type(exc).__name__)
         self._fallback.reset(key)
 
     def reset_all(self) -> None:
@@ -667,8 +683,8 @@ class ResilientRateLimiter:
             self._primary.reset_all()
         except RateLimiterConfigurationError:
             raise
-        except Exception:
-            self._log_unavailable()
+        except Exception as exc:
+            self._log_unavailable("reset_all", type(exc).__name__)
         self._fallback.reset_all()
 
 

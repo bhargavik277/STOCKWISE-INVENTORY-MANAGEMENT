@@ -235,15 +235,24 @@ export default function Dashboard() {
     error: lowStockError,
     reload: reloadLowStock,
   } = useApiResource(
-    (signal) =>
-      getDashboardLowStock({
+    async (signal) => {
+      const result = await getDashboardLowStock({
         page: lowStockPage,
         pageSize: LOW_STOCK_PAGE_SIZE,
         signal,
-      }),
+      })
+      const lastPage = Math.max(1, result.pages || 0)
+      if (!signal?.aborted && lowStockPage > lastPage) {
+        setLowStockPage(lastPage)
+      }
+      return result
+    },
     `low-stock-${lowStockPage}`,
     { enabled: status === 'authenticated' },
   )
+
+  const lowStockLastPage = Math.max(1, lowStock?.pages || 0)
+  const lowStockOutOfRange = Boolean(lowStock) && lowStockPage > lowStockLastPage
 
   // ---- Recent activity ----
   const {
@@ -478,7 +487,10 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-5">
-            {lowStockLoading ? (
+            {lowStockLoading ||
+            (lowStockOutOfRange &&
+              lowStock.total > 0 &&
+              lowStock.items.length === 0) ? (
               <Skeleton className="h-32 w-full rounded-lg bg-slate-100" aria-hidden="true" />
             ) : lowStockError ? (
               <p className="text-sm text-rose-600">
@@ -522,8 +534,10 @@ export default function Dashboard() {
               </p>
               <button
                 type="button"
-                onClick={() => setLowStockPage((page) => page + 1)}
-                disabled={lowStockLoading || lowStockPage >= lowStock.pages}
+                onClick={() =>
+                  setLowStockPage((page) => Math.min(lowStockLastPage, page + 1))
+                }
+                disabled={lowStockLoading || lowStockPage >= lowStockLastPage}
                 className={pagerButton}
               >
                 Next

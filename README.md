@@ -4,8 +4,8 @@ Stockwise is a full-stack inventory management platform for small and medium bus
 
 This project is built as part of the CODTECH internship program.
 
-> **Current stage: Stage 14F — deployment preparation (audit complete; production not deployed).**
-> All planned application features are implemented: database models and migrations, JWT authentication, ADMIN-only user management (API, CLI bootstrap and `/users` page), dashboard and analytics, product catalog and detail view, categories, suppliers, and stock operations with low-stock inventory and immutable movement history. Stage 14D audited production infrastructure readiness. Stage 14E added Vercel SPA routing (`frontend/vercel.json`), corrected deployment and testing documentation, and changed the health endpoint to return HTTP 503 when PostgreSQL is unavailable. Stage 14E is complete. The Stage 14F read-only deployment preparation audit is complete: repository configuration for Render and Vercel is prepared, but production infrastructure is not provisioned and no production deployment has been completed. Production hosting verification and infrastructure setup are still pending.
+> **Current stage: Stage 14J — final local release cleanup and documentation (local implementation complete; production not deployed).**
+> All planned application features are implemented: database models and migrations, JWT authentication, ADMIN-only user management (API, CLI bootstrap and `/users` page), dashboard and analytics, product catalog and detail view, categories, suppliers, and stock operations with low-stock inventory and immutable movement history. Stage 14D audited production infrastructure readiness. Stage 14E added Vercel SPA routing (`frontend/vercel.json`), corrected deployment and testing documentation, and changed the health endpoint to return HTTP 503 when PostgreSQL is unavailable. Stage 14E is complete. The Stage 14F read-only deployment preparation audit is complete: repository configuration for Render and Vercel is prepared, but production infrastructure is not provisioned and no production deployment has been completed. Stage 14G completed a read-only production-readiness security audit, and Stage 14G.1 implemented locally verifiable security hardening: stricter production configuration validation, security headers and CSP, structured rate-limit fallback logging, and pinned dependency files. Stage 14I added database-level SKU uniqueness with functional index `uq_products_sku_normalized` on `lower(btrim(sku))`. Stage 14I.1 independently audited that migration. Stage 14J updates documentation and local release hygiene. Production hosting verification, external security checks and infrastructure setup are still pending.
 
 ---
 
@@ -35,9 +35,9 @@ stockwise-inventory-management/
 │   ├── migrations/
 │   │   ├── env.py                # Wired to app settings and Base.metadata
 │   │   ├── script.py.mako
-│   │   └── versions/             # 4 migrations: core tables, reference number, supplier/category name uniqueness
+│   │   └── versions/             # 5 migrations: core tables, reference number, supplier names, category names, product SKUs
 │   ├── app/
-│   │   ├── main.py               # FastAPI app factory, CORS, root route
+│   │   ├── main.py               # FastAPI app factory, CORS, security headers, root route
 │   │   ├── cli.py                # create-admin command (no public admin signup)
 │   │   ├── api/
 │   │   │   ├── deps.py           # get_current_user, require_admin
@@ -45,7 +45,7 @@ stockwise-inventory-management/
 │   │   │       ├── router.py     # Combines v1 endpoint routers
 │   │   │       └── endpoints/    # auth, users, products, categories, suppliers, stock, dashboard, health
 │   │   ├── core/
-│   │   │   ├── config.py         # Typed settings from .env (pydantic-settings)
+│   │   │   ├── config.py         # Typed settings and production validation
 │   │   │   └── security.py       # Argon2 hashing, JWT create/decode
 │   │   ├── db/
 │   │   │   ├── base.py           # DeclarativeBase and naming convention
@@ -53,11 +53,12 @@ stockwise-inventory-management/
 │   │   ├── models/               # User, Category, Supplier, Product, StockMovement
 │   │   ├── schemas/              # Pydantic request/response schemas
 │   │   └── services/             # Business logic and transactions
-│   ├── tests/                    # pytest suite (conftest + 9 test modules, 209 tests)
+│   ├── tests/                    # pytest suite (conftest + 9 test modules, 247 tests)
 │   ├── .env.example
 │   ├── .gitignore
 │   ├── pytest.ini
-│   └── requirements.txt
+│   ├── requirements-dev.txt      # Test dependencies (includes production requirements)
+│   └── requirements.txt          # Pinned production dependencies
 ├── frontend/
 │   ├── public/favicon.svg
 │   ├── src/
@@ -75,7 +76,7 @@ stockwise-inventory-management/
 │   │   ├── lib/                  # api.js (fetch wrapper + endpoints), format.js
 │   │   ├── pages/                # Login, Dashboard, Analytics, Products, ProductDetail, Categories,
 │   │   │                         # Suppliers, StockMovements, Users
-│   │   ├── __tests__/            # Vitest + Testing Library tests (9 files here; 65 tests in 10 files total)
+│   │   ├── __tests__/            # Vitest + Testing Library tests (10 files; 68 tests total)
 │   │   ├── App.jsx               # Routes and role guards
 │   │   ├── index.css             # Tailwind import + Stockwise theme tokens and motion
 │   │   └── main.jsx              # React entry + BrowserRouter
@@ -83,7 +84,7 @@ stockwise-inventory-management/
 │   ├── .gitignore
 │   ├── index.html
 │   ├── package.json
-│   ├── vercel.json               # Vercel SPA rewrite to /index.html
+│   ├── vercel.json               # Vercel SPA rewrite and security headers
 │   └── vite.config.js            # React + Tailwind plugins, /api dev proxy
 ├── .gitignore
 └── README.md
@@ -141,8 +142,10 @@ source .venv/bin/activate
 ### 2. Install dependencies
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
+
+`requirements-dev.txt` includes the pinned production dependencies from `requirements.txt` plus `pytest` and `httpx`. Use it for local development and tests. Render installs only `requirements.txt`.
 
 ### 3. Create your environment file
 
@@ -265,7 +268,7 @@ Any signed-in user can read. Only `ADMIN` can create, update or delete.
 | PUT    | `/api/v1/products/{product_id}`  | ADMIN         | Update product (`name`, `sku`, `unit_price`, `reorder_level`, optional `description`, `category_id`, `supplier_id`) |
 | DELETE | `/api/v1/products/{product_id}`  | ADMIN         | Delete product. Returns 409 if stock movements exist. |
 
-SKUs are upper-cased and unique without regard to letter case. A duplicate SKU returns 409. A missing category or supplier returns 422. `quantity_on_hand` is not accepted in create or update requests (422).
+SKUs are trimmed, upper-cased and unique without regard to letter case or leading/trailing spaces. A functional unique index on `lower(btrim(sku))` blocks duplicates in the database. A duplicate SKU returns 409. A missing category or supplier returns 422. `quantity_on_hand` is not accepted in create or update requests (422).
 
 ### Supplier endpoints
 
@@ -353,12 +356,31 @@ Routine development migrations still use `alembic upgrade head` without `-x data
 
 ### Alembic (migrations)
 
-Alembic uses `Base.metadata` and `DATABASE_URL` from `.env`. The initial migration creates the five core tables. The second migration adds `stock_movements.reference_number`. The third migration adds the unique supplier name index after checking existing rows for conflicts. The fourth migration replaces the case-sensitive category name constraint with a case-insensitive unique index on `lower(btrim(name))`, after checking existing rows for conflicts:
+Alembic uses `Base.metadata` and `DATABASE_URL` from `.env`. The migrations are:
+
+1. Create the five core tables.
+2. Add `stock_movements.reference_number`.
+3. Add the unique supplier name index on `lower(btrim(name))` after checking existing rows for conflicts.
+4. Replace the case-sensitive category name constraint with a unique index on `lower(btrim(name))` after checking existing rows for conflicts.
+5. Replace the case-sensitive product SKU constraint with a functional unique index on `lower(btrim(sku))` after checking existing rows for conflicts (Stage 14I, revision `8b4d0f6e2a31`).
+
+Use these commands against the development database:
 
 ```bash
 alembic current
+alembic heads
+alembic check
 alembic history
 alembic upgrade head
+```
+
+Use these commands against the isolated test database only:
+
+```bash
+alembic -x database=test current
+alembic -x database=test heads
+alembic -x database=test check
+alembic -x database=test upgrade head
 ```
 
 ---
@@ -454,23 +476,57 @@ Other scripts:
 npm run build    # Production build into frontend/dist
 npm run preview  # Preview the production build
 npm run lint     # Run Oxlint (0 warnings, 0 errors on the current suite)
-npm test         # Run Vitest (65 tests across 10 files on the current suite)
+npm test         # Run Vitest (68 tests across 10 files on the current suite)
 ```
 
 ---
 
+## Local developer verification
+
+Run these commands from the listed directory. Use only `stockwise_test_db` for backend tests and Alembic checks.
+
+Backend:
+
+```bash
+cd backend
+python -m venv .venv
+pip install -r requirements-dev.txt
+cp .env.example .env
+cp .env.test.example .env.test
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
+pytest -q
+alembic -x database=test current
+alembic -x database=test heads
+alembic -x database=test check
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm install
+cp .env.example .env
+npm run dev
+npm test
+npm run lint
+npm run build
+```
+
+Do not print or commit values from `.env` or `.env.test`.
+
 ## Testing
 
-### Locally verified (last run: Stage 14E)
+### Locally verified (last run: Stage 14G.1)
 
 The backend suite and Alembic check use only the isolated `stockwise_test_db` database. Never run them against `stockwise_db` or the Inkspire database.
 
-- **Backend:** `pytest -q` from `backend` — **209 passed** across 9 test modules (auth, users, categories, suppliers, products, stock, dashboard, rate limiting and configuration). See "Run backend tests" above for the isolated test database rules.
-- **Alembic check:** `alembic -x database=test check` using only `stockwise_test_db` — **No new upgrade operations detected**.
-- **Frontend tests:** `npm test` from `frontend` — **65 passed across 10 files** using Vitest and React Testing Library.
+- **Backend:** `pytest -q` from `backend` — **247 passed** across 9 test modules (auth, users, categories, suppliers, products, stock, dashboard, rate limiting and configuration), including production configuration, security-header and Stage 14I SKU uniqueness tests. See "Run backend tests" above for the isolated test database rules.
+- **Alembic check:** `alembic -x database=test check` using only `stockwise_test_db` — **No new upgrade operations detected** (Stage 14E; no model or migration changes in later stages).
+- **Frontend tests:** `npm test` from `frontend` — **68 passed across 10 files** using Vitest and React Testing Library.
 - **Frontend lint:** `npm run lint` (Oxlint) — **0 warnings and 0 errors**.
 - **Frontend production build:** `npm run build` — **passed**, output in `frontend/dist`.
-- **Vercel configuration:** `frontend/vercel.json` parses as valid JSON and uses Vercel's supported SPA rewrite syntax.
+- **Vercel configuration:** `frontend/vercel.json` parses as valid JSON, preserves the supported SPA rewrite, and defines CSP and security headers.
+- **Security hardening:** focused tests cover production Redis TLS, HTTPS CORS, secret separation, JWT lifetime bounds, backend security headers, and structured secret-safe fallback logging. The built `index.html` has no inline scripts. CSP and header behavior in a real browser are not yet verified.
 
 ### Production verification still pending
 
@@ -478,12 +534,40 @@ Local checks do not prove production hosting behavior. Before release, verify:
 
 - Render build and start with production environment variables and the selected Python runtime.
 - Production PostgreSQL migrations, initial ADMIN creation, and health check behavior (`200` when connected, `503` when unavailable).
-- Managed Redis TLS connection, rate-limit keys, TTL/`Retry-After`, and fail-open logging.
+- Managed Redis TLS connection, Lua/`EVAL` execution, rate-limit keys, TTL/`Retry-After`, and structured fail-open logging and monitoring.
+- PostgreSQL provider TLS configuration and connection verification.
 - Vercel build with production `VITE_API_BASE_URL`, SPA deep links on refresh (`/products`, `/users`, `/categories`, `/suppliers`, `/stock-movements`, `/analytics`, and product detail), and no production docs link.
-- Render proxy header verification and `TRUSTED_PROXY_IPS` configuration (Stage 14D F5 blocker).
+- Render trusted proxy verification: direct peer IP addresses/CIDRs, `X-Forwarded-For` and proxy-chain behavior, and staging checks of per-IP rate limits. Leave `TRUSTED_PROXY_IPS` empty until these facts are confirmed (Stage 14D F5 blocker). Do not guess ranges.
+- Browser verification of the CSP and security headers on the built and deployed frontend, including Google Fonts, Recharts charts and modal styles. Tighten `connect-src` from `https:` to the exact backend origin once it is known.
 - CORS from the exact Vercel origin and end-to-end smoke tests.
 
 **Manual QA matrix:** sign in as ADMIN and STAFF, check loading/empty/error/retry states, form validation, 409 conflicts, pagination and filters, and the 390 / 768 / 1280 / 1440 px layouts.
+
+## Pagination behavior
+
+- Product list, supplier list, stock movement history, low-stock lists and user management use server-side pagination with `page` and `page_size`.
+- `page_size` is limited to 100 where the endpoint documents that limit.
+- A page beyond the last result returns an empty `items` array and the total count.
+- The categories endpoint returns one sorted list without search or pagination parameters. Category search runs in the browser on that list.
+- Dashboard recent activity uses a `limit` parameter from 1 to 100 (default 10).
+
+## Normalization and database uniqueness
+
+- Category names are compared without regard to letter case or leading/trailing spaces.
+- Supplier names are compared without regard to letter case or leading/trailing spaces.
+- Product SKUs are trimmed and upper-cased by the API, then compared without regard to letter case or leading/trailing spaces.
+- The database enforces normalized uniqueness with functional unique indexes on `lower(btrim(name))` for suppliers and categories, and `lower(btrim(sku))` for products.
+- Direct database writes that would create a normalized duplicate are rejected by these indexes.
+
+## Current limitations
+
+- Production infrastructure is not provisioned or deployed.
+- No `render.yaml` is committed; Render is configured in the hosting dashboard.
+- No production screenshots are committed.
+- CSP and security headers are configured but have not been browser-verified.
+- The access token is stored in browser `localStorage`; client-side logout does not revoke an already stolen JWT before expiry.
+- The categories endpoint returns one sorted list and does not support server-side search or pagination.
+- Automated backend tests require a local PostgreSQL `stockwise_test_db`.
 
 ## Screenshots
 
@@ -491,7 +575,7 @@ No screenshots are committed to this repository yet. Add real captures of the ru
 
 ## Deployment
 
-The intended setup is a Render backend, a Vercel frontend and a managed PostgreSQL database. The repository contains `frontend/vercel.json` for Vercel SPA routing. It does not contain `render.yaml` or a production `.env`; configure Render and environment values in the hosting dashboards.
+The intended setup is a Render backend, a Vercel frontend, a managed PostgreSQL database and a managed Redis service. The repository contains `frontend/vercel.json` for Vercel SPA routing and security headers. It does not contain `render.yaml` or a production `.env`; configure Render and environment values in the hosting dashboards.
 
 ### Backend (Render)
 
@@ -499,10 +583,12 @@ The intended setup is a Render backend, a Vercel frontend and a managed PostgreS
 - **Build command:** `pip install -r requirements.txt`
 - **Start command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - **Health check path:** `/api/v1/health` — returns HTTP 200 with `"status": "ok"` and `"database": "connected"` when PostgreSQL is reachable. It returns HTTP 503 with `"status": "error"` and `"database": "unavailable"` when PostgreSQL is unavailable; no database URL, credentials or exception details are returned. Render treats `2xx`/`3xx` as healthy and `4xx`/`5xx` as unhealthy, so failed checks block deploys and repeated failures on a live service mark it unhealthy. A prolonged database outage can therefore cause Render to stop routing to the instance or restart it.
-- **Environment variables:** `DATABASE_URL` (PostgreSQL URL with the `postgresql+psycopg://` prefix), `JWT_SECRET_KEY` (long random value, for example from `python -c "import secrets; print(secrets.token_urlsafe(48))"`), `RATE_LIMIT_EMAIL_KEY_SECRET` (dedicated long random value), `REDIS_URL` (managed Redis URL, for example `rediss://...`), `CORS_ORIGINS` (the exact Vercel origin, for example `https://your-app.vercel.app`), `DEBUG=false`, `ENVIRONMENT=production`, `ALLOW_PUBLIC_REGISTRATION=false`, `ACCESS_TOKEN_EXPIRE_MINUTES=30`. Optional: `JWT_ALGORITHM=HS256` (or `HS384`/`HS512`) and `RATE_LIMIT_REDIS_TIMEOUT_SECONDS=0.5`; leave `TRUSTED_PROXY_IPS` empty until Render proxy behavior is verified. Keep secrets in the Render dashboard, never in git or logs.
+- **Environment variables:** `DATABASE_URL` (PostgreSQL URL with the `postgresql+psycopg://` prefix; enable your provider's TLS setting and verify it), `JWT_SECRET_KEY` (long random value, for example from `python -c "import secrets; print(secrets.token_urlsafe(48))"`), `RATE_LIMIT_EMAIL_KEY_SECRET` (dedicated long random value; must differ from `JWT_SECRET_KEY` in production), `REDIS_URL` (managed Redis URL; remote hosts must use `rediss://` in production, while loopback local configurations may use `redis://`), `CORS_ORIGINS` (explicit HTTPS origins, for example `https://your-app.vercel.app`; wildcard, `null`, localhost and loopback origins are rejected in production), `DEBUG=false`, `ENVIRONMENT=production`, `ALLOW_PUBLIC_REGISTRATION=false`, `ACCESS_TOKEN_EXPIRE_MINUTES=30` (production range 5 to 1440 minutes). Optional: `JWT_ALGORITHM=HS256` (or `HS384`/`HS512`) and `RATE_LIMIT_REDIS_TIMEOUT_SECONDS=0.5`; leave `TRUSTED_PROXY_IPS` empty until Render proxy behavior is verified. Keep secrets in the Render dashboard, never in git or logs.
 - **Python runtime:** local verification runs on Python 3.14.6. All installed backend dependencies support Python 3.11 or newer, and the Render Python docs currently list Python 3.14.10 as the default and allow pinning a released version with a fully qualified `PYTHON_VERSION` environment variable or a `.python-version` file. Recommended explicit version for Render: set `PYTHON_VERSION=3.14.6` to match the locally tested interpreter. A runtime pin file is not committed yet.
-- **Rate limiting:** production requires a managed Redis-compatible instance and a valid `REDIS_URL` with a host (for example `rediss://...`), plus the `redis` Python package installed from `requirements.txt`. The managed Redis service must support Lua scripting (`EVAL`) because the rate limiter uses Lua scripts for atomic updates. Startup fails when these are missing or invalid. Set a dedicated strong `RATE_LIMIT_EMAIL_KEY_SECRET` for HMAC-hashed email keys; startup fails in production when it is missing. `RATE_LIMIT_REDIS_TIMEOUT_SECONDS` defaults to `0.5`. If Redis is temporarily unavailable, the app fails open to a bounded in-memory fallback and logs a warning. Fallback counters are per process, are not shared between workers, and are lost when Redis recovers. Set `TRUSTED_PROXY_IPS` only after verifying how Render forwards client IPs; leave it empty to ignore all forwarded headers. Never use `*`, prefix length zero (`0.0.0.0/0` or `::/0`), or arbitrary `X-Forwarded-For` values.
+- **Rate limiting:** production requires a managed Redis-compatible instance and a valid `REDIS_URL` with a host. Remote production hosts must use `rediss://`; `redis://` is allowed only for loopback local configurations. The `redis` Python package comes from `requirements.txt`. The managed Redis service must support Lua scripting (`EVAL`) because the rate limiter uses Lua scripts for atomic updates. Startup fails when these are missing or invalid. Set a dedicated strong `RATE_LIMIT_EMAIL_KEY_SECRET` for HMAC-hashed email keys; it must differ from `JWT_SECRET_KEY` in production, and startup fails when it is missing. `RATE_LIMIT_REDIS_TIMEOUT_SECONDS` defaults to `0.5`. If Redis is temporarily unavailable, the app fails open to a bounded in-memory fallback and logs a structured warning (`rate_limiter_storage_unavailable` with fallback, operation and error type only, never URLs, tokens, emails or credentials). Fallback counters are per process, are not shared between workers, can weaken limits across multiple workers, and are lost when Redis recovers. Set `TRUSTED_PROXY_IPS` only after verifying Render direct peer IPs/CIDRs, forwarded-header behavior and proxy-chain behavior; leave it empty to ignore all forwarded headers. Never use `*`, prefix length zero (`0.0.0.0/0` or `::/0`), guessed ranges, or arbitrary `X-Forwarded-For` values.
 - **Rate-limit behavior:** login checks the per-IP limit before creating an atomic per-email reservation. Requests already blocked by an email limit or ADMIN-creation limit do not consume the other shared IP quota. A successful login releases only its own reservation and clears older failures while keeping failures from concurrent requests. The per-email limit is 5 failed attempts per 15 minutes; per-IP login is 20 attempts per 5 minutes.
+- **Security headers:** API responses include `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY` and a restrictive `Permissions-Policy`. Production responses over HTTPS (direct or `X-Forwarded-Proto: https`) also include HSTS. Verify proxy scheme handling in staging.
+- **PostgreSQL TLS:** enable TLS in your managed PostgreSQL provider and verify the connection in staging. The app requires a valid `postgresql+psycopg://` URL but does not enforce a provider-specific TLS query parameter, because valid providers use different options.
 - **Migrations:** run `alembic upgrade head` from `backend` against the production database as a deliberate release step, after a backup. The app does not run migrations on startup.
 - **Initial administrator:** run `python -m app.cli create-admin --full-name "Root Admin" --email admin@example.com` in the backend shell and enter the password at the prompts. There is no public admin registration.
 
@@ -512,6 +598,8 @@ The intended setup is a Render backend, a Vercel frontend and a managed PostgreS
 - **Build command:** `npm run build`
 - **Output directory:** `dist`
 - **SPA rewrite:** `frontend/vercel.json` routes all unmatched paths to `/index.html` with `{ "source": "/(.*)", "destination": "/index.html" }`. Vercel applies a rewrite only when no static file or function matches the path, so files from the Vite build output in `dist` (for example `/assets/*.js`, `/assets/*.css` and `favicon.svg`) are served directly. Direct navigation and refresh work for `/products`, `/users`, `/categories`, `/suppliers`, `/stock-movements`, `/analytics`, product detail paths and other React Router routes.
+- **Security headers and CSP:** `frontend/vercel.json` adds `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' https://fonts.googleapis.com`, `font-src 'self' https://fonts.gstatic.com`, `img-src 'self' data:`, `connect-src 'self' https:`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, `form-action 'self'`, `upgrade-insecure-requests`), `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy` and HSTS. There is no `unsafe-inline` or `unsafe-eval`. `connect-src` allows HTTPS until the exact backend origin is known; tighten it to that exact origin before release. Google Fonts are allowed by `style-src` and `font-src`. Check charts, inline style attributes and modal scroll lock in a real browser against this CSP before release; CSP compatibility is not yet browser-verified.
+- **Token handling:** the access token is stored in browser `localStorage` and sent as a Bearer token. Logout clears the stored token and frontend user state, but client-side logout does not revoke an already stolen JWT. Tokens remain valid until expiry (default 30 minutes). Never log tokens.
 - **Environment variables:**
   - `VITE_API_BASE_URL=https://<backend-host>/api/v1` — required in practice for production; must be the full HTTPS backend URL ending in `/api/v1`. Without it, requests target `/api/v1` on the Vercel origin and fail.
   - `VITE_API_DOCS_URL` — must be unset or empty in production because backend `/docs`, `/redoc` and `/openapi.json` are disabled in production. The top bar hides the docs link when this is empty; do not set it to `https://<backend-host>/docs`.
@@ -520,27 +608,29 @@ The intended setup is a Render backend, a Vercel frontend and a managed PostgreS
 
 ### Release checklist
 
-- [ ] Production PostgreSQL database created and backed up before release.
+- [ ] Production PostgreSQL database created, provider TLS enabled and verified, and backed up before release.
 - [ ] `alembic upgrade head` run and `alembic current` matches the head revision.
 - [ ] Strong `JWT_SECRET_KEY` set on the backend; `.env` files are not committed.
-- [ ] `CORS_ORIGINS` lists only the real frontend origin(s).
+- [ ] `CORS_ORIGINS` lists only real HTTPS frontend origin(s); no wildcard, `null`, localhost or loopback origin.
 - [ ] `DEBUG=false` and `ENVIRONMENT=production`.
-- [ ] Managed Redis is provisioned and `REDIS_URL` is set; verify rate limiting works and fallback logging is visible.
-- [ ] `RATE_LIMIT_EMAIL_KEY_SECRET` is set to a strong random value on the backend and is never logged.
-- [ ] Verify Render proxy behavior and set `TRUSTED_PROXY_IPS` explicitly if needed; never use wildcard trust, prefix length zero, or arbitrary forwarded headers.
+- [ ] `ACCESS_TOKEN_EXPIRE_MINUTES` is between 5 and 1440 minutes in production (default 30).
+- [ ] Managed Redis is provisioned with TLS and Lua/`EVAL` support. `REDIS_URL` uses `rediss://` for remote hosts. Verify rate limiting, `Retry-After` and structured fallback logging/monitoring.
+- [ ] `RATE_LIMIT_EMAIL_KEY_SECRET` is set to a strong random value that differs from `JWT_SECRET_KEY`, and it is never logged.
+- [ ] Verify Render direct peer IPs/CIDRs, `X-Forwarded-For` and proxy-chain behavior, then set `TRUSTED_PROXY_IPS` only from confirmed data. Verify per-IP rate limits in staging. Never use wildcard trust, prefix length zero, guessed ranges, or arbitrary forwarded headers.
 - [ ] Backend health check returns HTTP 200 with `"status": "ok"` and `"database": "connected"`; when PostgreSQL is unavailable it returns HTTP 503 with `"status": "error"` and `"database": "unavailable"` without leaking details.
 - [ ] Initial ADMIN created with the CLI; test STAFF account created through the app.
 - [ ] Frontend `VITE_API_BASE_URL` is the HTTPS backend URL ending in `/api/v1`, `VITE_API_DOCS_URL` is unset or empty, and the `frontend/vercel.json` SPA rewrite works on refresh for nested routes.
+- [ ] Security headers and CSP are present on the deployed frontend and API; the CSP works in a browser (Google Fonts, charts, modal styles) and `connect-src` is tightened to the exact backend origin; HSTS is verified through Render/Vercel.
 - [ ] `npm test`, `npm run lint` and `npm run build` pass.
 - [ ] Smoke test: login, dashboard, products, categories, suppliers, stock in/out, movement history, users.
-- [ ] Confirm tokens are only stored in `localStorage` and serve the frontend with HTTPS; review CSP as a follow-up hardening step.
+- [ ] Confirm tokens remain in `localStorage`, serve the frontend only over HTTPS, verify logout clears the browser token and user state, and note that client-side logout does not revoke an already stolen JWT. Never log tokens.
 
 ---
 
 ## Feature checklist
 
 - [x] FastAPI backend with settings, CORS, health endpoint and consistent error responses
-- [x] PostgreSQL schema with SQLAlchemy 2.x models and four Alembic migrations
+- [x] PostgreSQL schema with SQLAlchemy 2.x models and five Alembic migrations
 - [x] JWT authentication with Argon2id password hashing and inactive-user rejection
 - [x] ADMIN-only CLI bootstrap (`python -m app.cli create-admin`) and user management API/page
 - [x] Role enforcement on the backend; STAFF sees read-only pages
@@ -550,8 +640,9 @@ The intended setup is a Render backend, a Vercel frontend and a managed PostgreS
 - [x] Suppliers list with server-side search/pagination and ADMIN CRUD
 - [x] Stock operations: atomic stock in / stock out with row locking, low-stock list and immutable movement history
 - [x] Responsive layout at 390 / 768 / 1280 / 1440 px with reduced-motion support
-- [x] Isolated `stockwise_test_db` workflow for automated backend tests (209 backend tests passing)
+- [x] Isolated `stockwise_test_db` workflow for automated backend tests (247 backend tests passing)
 - [x] Vercel SPA routing configuration (`frontend/vercel.json`)
+- [x] Local security hardening: production config rules, CSP and security headers, structured rate-limit fallback logging, and pinned dependency files (Stage 14G.1)
 - [ ] Production Render configuration (`render.yaml`), production deployment verification, and screenshots
 
 ## Design direction

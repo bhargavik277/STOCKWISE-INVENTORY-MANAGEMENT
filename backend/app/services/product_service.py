@@ -20,6 +20,16 @@ DUPLICATE_SKU = "A product with this SKU already exists."
 CATEGORY_DOES_NOT_EXIST = "Category does not exist."
 SUPPLIER_DOES_NOT_EXIST = "Supplier does not exist."
 PRODUCT_HAS_MOVEMENTS = "Product has stock movements and cannot be deleted."
+SKU_UNIQUE_CONSTRAINTS = frozenset({"uq_products_sku_normalized", "uq_products_sku"})
+
+
+def _is_duplicate_sku_error(exc: IntegrityError) -> bool:
+    """Return True only when IntegrityError was raised by the SKU unique index."""
+    diag = getattr(exc.orig, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None)
+    if constraint_name is not None:
+        return constraint_name in SKU_UNIQUE_CONSTRAINTS
+    return any(name in str(exc.orig) for name in SKU_UNIQUE_CONSTRAINTS)
 
 
 def get_product(db: Session, product_id: int) -> Product:
@@ -69,6 +79,8 @@ def list_products(
         items_statement = items_statement.where(*filters)
 
     total = db.scalar(count_statement) or 0
+    if total == 0 or (page - 1) * page_size >= total:
+        return [], total
     items = list(
         db.scalars(
             items_statement.order_by(Product.name, Product.id)
@@ -98,8 +110,10 @@ def _validate_references(
 def _ensure_sku_available(
     db: Session, sku: str, exclude_id: int | None = None
 ) -> None:
-    """Check SKUs without regard to letter case, and raise 409 on a duplicate."""
-    statement = select(Product.id).where(func.lower(Product.sku) == sku.lower())
+    """Check SKUs without regard to letter case or outer whitespace, raising 409."""
+    statement = select(Product.id).where(
+        func.lower(func.btrim(Product.sku)) == sku.strip().lower()
+    )
     if exclude_id is not None:
         statement = statement.where(Product.id != exclude_id)
     if db.scalar(statement) is not None:
@@ -126,13 +140,15 @@ def create_product(db: Session, data: ProductCreate) -> Product:
     db.add(product)
     try:
         db.commit()
-    except IntegrityError:
-        # The unique constraint on products.sku catches same-SKU requests
-        # that pass the check above at the same time.
+    except IntegrityError as exc:
+        # The normalized unique index catches same-SKU requests that pass the
+        # check above at the same time; unrelated constraints must not be masked.
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_SKU
-        )
+        if _is_duplicate_sku_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_SKU
+            )
+        raise
     db.refresh(product)
     return product
 
@@ -155,11 +171,13 @@ def update_product(
     # quantity_on_hand is not assigned here on purpose.
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_SKU
-        )
+        if _is_duplicate_sku_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE_SKU
+            )
+        raise
     db.refresh(product)
     return product
 

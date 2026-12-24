@@ -251,6 +251,8 @@ def list_low_stock(
         )
         or 0
     )
+    if total == 0 or (page - 1) * page_size >= total:
+        return [], total
 
     rows = db.execute(
         select(Product, Category.name.label("category_name"))

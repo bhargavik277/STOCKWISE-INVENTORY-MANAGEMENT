@@ -120,14 +120,20 @@ export default function Products() {
   const showClearFilters = Boolean(searchInput || categoryFilter)
 
   const { data, loading, error, reload } = useApiResource(
-    (signal) =>
-      getProducts({
+    async (signal) => {
+      const result = await getProducts({
         page,
         pageSize: PAGE_SIZE,
         search: debouncedSearch || undefined,
         categoryId: categoryFilter || undefined,
         signal,
-      }),
+      })
+      const lastPage = Math.max(1, result.pages || 0)
+      if (!signal?.aborted && page > lastPage) {
+        setPage(lastPage)
+      }
+      return result
+    },
     `products-${page}-${debouncedSearch}-${categoryFilter}`,
   )
 
@@ -203,8 +209,18 @@ export default function Products() {
     ? getApiErrorMessage(error, 'Could not load products.')
     : ''
 
-  const start = data ? (data.page - 1) * data.page_size + 1 : 0
-  const end = data ? Math.min(data.page * data.page_size, data.total) : 0
+  const totalPages = data?.pages || 0
+  const lastValidPage = Math.max(1, totalPages)
+  const outOfRange = Boolean(data) && page > lastValidPage
+
+  const start =
+    data && data.total > 0 && data.items.length > 0
+      ? (data.page - 1) * data.page_size + 1
+      : 0
+  const end =
+    data && data.total > 0 && data.items.length > 0
+      ? Math.min(data.page * data.page_size, data.total)
+      : 0
 
   const categoryLabel = (product) => {
     if (!product.category_id) return 'Uncategorized'
@@ -331,7 +347,7 @@ export default function Products() {
 
       {/* Product list */}
       <section className="stagger-item" style={{ '--stagger-index': 2 }}>
-        {loading ? (
+        {loading || (outOfRange && data.total > 0 && data.items.length === 0) ? (
           <div aria-busy="true" aria-label="Loading products">
             <ProductListSkeleton />
           </div>
@@ -587,9 +603,9 @@ export default function Products() {
                   type="button"
                   onClick={() => {
                     setOpenMenuId(null)
-                    setPage((current) => current + 1)
+                    setPage((current) => Math.min(lastValidPage, current + 1))
                   }}
-                  disabled={loading || page >= Math.max(1, data.pages)}
+                  disabled={loading || page >= lastValidPage}
                   className={pagerButton}
                 >
                   Next

@@ -43,6 +43,8 @@ def list_suppliers(
         items_statement = items_statement.where(*filters)
 
     total = db.scalar(count_statement) or 0
+    if total == 0 or (page - 1) * page_size >= total:
+        return [], total
     items = list(
         db.scalars(
             items_statement.order_by(Supplier.name, Supplier.id)

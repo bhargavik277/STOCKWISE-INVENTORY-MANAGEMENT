@@ -127,8 +127,12 @@ def test_stock_in_updates_product_and_creates_movement(
     assert body["reference_number"] == "PO-123"
     assert body["notes"] == "First delivery"
     assert body["created_by"] == admin_user.id
-    assert body["created_by_user"]["id"] == admin_user.id
-    assert body["created_by_user"]["email"] == "admin@example.com"
+    assert body["created_by_user"] == {
+        "id": admin_user.id,
+        "full_name": "Test Admin",
+    }
+    assert "email" not in body["created_by_user"]
+    assert "hashed_password" not in body["created_by_user"]
     assert body["created_at"] is not None
 
     assert product_quantity(client, admin_headers, product_id) == 10
@@ -187,6 +191,11 @@ def test_stock_out_decreases_quantity_and_creates_movement(
     assert body["reference_number"] == "SO-9"
     assert body["notes"] == "Customer order"
     assert body["created_by"] == admin_user.id
+    assert body["created_by_user"] == {
+        "id": admin_user.id,
+        "full_name": "Test Admin",
+    }
+    assert "email" not in body["created_by_user"]
     assert body["product"]["sku"] == "OUT-1"
 
     assert product_quantity(client, admin_headers, product_id) == 6
@@ -407,8 +416,9 @@ def test_list_movements_requires_login_allows_staff_and_sorts_newest_first(
     assert first["created_by_user"] == {
         "id": admin_user.id,
         "full_name": "Test Admin",
-        "email": "admin@example.com",
     }
+    assert "email" not in first["created_by_user"]
+    assert "hashed_password" not in first["created_by_user"]
     assert first["created_at"] is not None
     assert body["items"][1]["reference_number"] == "REF-IN"
 
@@ -435,8 +445,32 @@ def test_list_movements_pagination_and_bad_pagination(
     assert page2["page"] == 2
     assert len(page2["items"]) == 1
 
+    beyond = client.get(
+        f"{MOVEMENTS_URL}?page=3&page_size=2", headers=admin_headers
+    ).json()
+    assert beyond["total"] == 3
+    assert beyond["pages"] == 2
+    assert beyond["page"] == 3
+    assert beyond["items"] == []
+
+    huge_page = client.get(
+        f"{MOVEMENTS_URL}?page=100000000000000000000&page_size=2",
+        headers=admin_headers,
+    )
+    assert huge_page.status_code == 200
+    assert huge_page.json()["total"] == 3
+    assert huge_page.json()["pages"] == 2
+    assert huge_page.json()["items"] == []
+
     assert (
         client.get(f"{MOVEMENTS_URL}?page=0", headers=admin_headers).status_code == 422
+    )
+    assert (
+        client.get(f"{MOVEMENTS_URL}?page=-1", headers=admin_headers).status_code == 422
+    )
+    assert (
+        client.get(f"{MOVEMENTS_URL}?page=abc", headers=admin_headers).status_code
+        == 422
     )
     assert (
         client.get(f"{MOVEMENTS_URL}?page_size=0", headers=admin_headers).status_code
@@ -564,7 +598,11 @@ def test_get_movement_detail_and_missing(
     assert body["reference_number"] == "DET-1"
     assert body["notes"] == "Detail note"
     assert body["created_by"] == admin_user.id
-    assert body["created_by_user"]["id"] == admin_user.id
+    assert body["created_by_user"] == {
+        "id": admin_user.id,
+        "full_name": "Test Admin",
+    }
+    assert "email" not in body["created_by_user"]
     assert body["created_at"] is not None
 
     missing = client.get(f"{MOVEMENTS_URL}/999999", headers=staff_headers)

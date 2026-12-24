@@ -476,6 +476,28 @@ def test_build_rate_limiter_fails_when_redis_dependency_is_missing(
     assert "redis://" not in str(exc.value)
 
 
+def test_fallback_logging_is_structured_and_secret_safe(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = FakeClock()
+    limiter = ResilientRateLimiter(
+        FailingRedisLimiter(), MemoryRateLimiter(clock=clock), clock=clock
+    )
+
+    with caplog.at_level(logging.WARNING, logger="app.core.rate_limit"):
+        assert limiter.consume("login:email:hash", 1, 60).allowed is True
+
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert getattr(record, "event", None) == "rate_limiter_storage_unavailable"
+    assert getattr(record, "fallback", None) == "memory"
+    assert getattr(record, "operation", None) == "consume"
+    assert getattr(record, "error_type", None) == "ConnectionError"
+    assert "supersecret" not in caplog.text
+    assert "redis://" not in caplog.text
+    assert "login:email" not in caplog.text
+
+
 def test_resilient_limiter_falls_back_to_bounded_memory_on_transient_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -600,6 +622,7 @@ def test_production_requires_redis_url() -> None:
     prod = settings(
         ENVIRONMENT="production",
         ALLOW_PUBLIC_REGISTRATION=False,
+        CORS_ORIGINS="https://stockwise.example.com",
         REDIS_URL="",
     )
 
