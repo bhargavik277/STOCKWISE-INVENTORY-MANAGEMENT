@@ -1,0 +1,1 @@
+"""Stockwise backend application package."""

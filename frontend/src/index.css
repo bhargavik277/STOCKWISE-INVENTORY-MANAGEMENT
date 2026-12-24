@@ -1,0 +1,296 @@
+@import "tailwindcss";
+
+/* Stockwise design tokens (Tailwind CSS v4 theme configuration) */
+@theme {
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Navy: sidebar, headings and dark surfaces */
+  --color-navy-50: #f4f6fb;
+  --color-navy-100: #e6ebf5;
+  --color-navy-200: #c9d5e9;
+  --color-navy-300: #a0b3d3;
+  --color-navy-400: #7289b5;
+  --color-navy-500: #536a99;
+  --color-navy-600: #40547c;
+  --color-navy-700: #324363;
+  --color-navy-800: #1f2d47;
+  --color-navy-900: #142038;
+  --color-navy-950: #0b1528;
+
+  /* Reusable card shadow */
+  --shadow-card:
+    0 1px 2px rgb(15 23 42 / 0.04), 0 10px 28px -14px rgb(15 23 42 / 0.18);
+}
+
+:root {
+  --motion-fast: 200ms;
+  --motion-base: 280ms;
+  --motion-slow: 360ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes scale-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+@keyframes indicator-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-slate-50);
+    color: var(--color-slate-700);
+    font-family: var(--font-sans);
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-indigo-500);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--color-indigo-500) 20%, transparent);
+    color: var(--color-navy-950);
+  }
+}
+
+@layer utilities {
+  /* Page and staggered entrance motion */
+  .page-enter {
+    animation: rise var(--motion-slow) var(--motion-ease) both;
+  }
+
+  .stagger-item {
+    animation: rise var(--motion-slow) var(--motion-ease) both;
+    animation-delay: calc(min(var(--stagger-index, 0), 10) * 55ms);
+  }
+
+  .table-row-enter {
+    animation: rise 260ms var(--motion-ease) both;
+    animation-delay: calc(min(var(--row-index, 0), 12) * 35ms);
+  }
+
+  /* Card and control interactions */
+  .card-interactive {
+    transition:
+      transform var(--motion-fast) ease,
+      border-color var(--motion-fast) ease,
+      box-shadow var(--motion-fast) ease,
+      background-color var(--motion-fast) ease;
+  }
+
+  .card-interactive:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 2px 4px rgb(15 23 42 / 0.04),
+      0 16px 34px -18px rgb(15 23 42 / 0.24);
+  }
+
+  .card-interactive:active {
+    transform: translateY(0) scale(0.995);
+  }
+
+  .btn-motion {
+    transition:
+      transform var(--motion-fast) ease,
+      background-color var(--motion-fast) ease,
+      border-color var(--motion-fast) ease,
+      color var(--motion-fast) ease,
+      box-shadow var(--motion-fast) ease,
+      opacity var(--motion-fast) ease;
+  }
+
+  .btn-motion:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .btn-motion:active:not(:disabled) {
+    transform: translateY(0) scale(0.97);
+  }
+
+  /* Sidebar and layout motion */
+  .sidebar-shell {
+    transition:
+      width 300ms var(--motion-ease),
+      transform 300ms var(--motion-ease);
+  }
+
+  .content-shift {
+    transition: padding-left 300ms var(--motion-ease);
+  }
+
+  .nav-indicator {
+    animation: indicator-in var(--motion-fast) var(--motion-ease) both;
+  }
+
+  /* Loading skeletons */
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--color-slate-200);
+  }
+
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(255 255 255 / 0.55),
+      transparent
+    );
+    animation: shimmer 1600ms ease-in-out infinite;
+  }
+
+  /* Overlay, dropdown and toast motion */
+  .modal-overlay-enter {
+    animation: fade-in 200ms ease-out both;
+  }
+
+  .modal-overlay-exit {
+    animation: fade-out 180ms ease-in both;
+  }
+
+  .modal-panel-enter {
+    animation: scale-in 260ms var(--motion-ease) both;
+  }
+
+  .modal-panel-exit {
+    animation: scale-out 180ms ease-in both;
+  }
+
+  .dropdown-enter {
+    animation: scale-in 200ms var(--motion-ease) both;
+    transform-origin: top;
+  }
+
+  .dropdown-exit {
+    animation: scale-out 160ms ease-in both;
+    transform-origin: top;
+  }
+
+  .toast-enter {
+    animation: toast-in 300ms var(--motion-ease) both;
+  }
+
+  .toast-exit {
+    animation: toast-out 200ms ease-in both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .card-interactive:hover,
+  .card-interactive:active,
+  .btn-motion:hover:not(:disabled),
+  .btn-motion:active:not(:disabled) {
+    transform: none;
+  }
+}
