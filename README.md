@@ -76,25 +76,33 @@ Administrators manage users, catalog entities, and stock adjustments through tra
 
 ## Screenshots
 
-Application screenshots can be placed in the following directory:
+### Dashboard
 
-```text
-docs/screenshots/
-```
+![Stockwise Dashboard](screeenshots/DASHBOARD.png)
 
-Suggested captures:
+### Products and Product Details
 
-- Dashboard
-- Products
-- Product Details
-- Categories
-- Suppliers
-- Stock Operations
-- Stock Movements
-- Analytics
-- User Management
+![Stockwise Products](screeenshots/PRODUCT.png)
 
-No mock screenshots or placeholder image files are included in this repository.
+### Categories
+
+![Stockwise Categories](screeenshots/CATEGORIES.png)
+
+### Suppliers
+
+![Stockwise Suppliers](screeenshots/SUPPLIER.png)
+
+### Stock Operations and Stock Movements
+
+![Stockwise Stock Movements](screeenshots/STOCK-MOVEMENT.png)
+
+### Analytics
+
+![Stockwise Analytics](screeenshots/ANALYTICS.png)
+
+### User Management
+
+![Stockwise User Management](screeenshots/USER.png)
 
 ---
 
@@ -149,6 +157,14 @@ Stockwise follows a decoupled client-server architecture with clear separation o
 stockwise-inventory-management/
 ├── .gitignore
 ├── README.md
+├── screeenshots/
+│   ├── ANALYTICS.png
+│   ├── CATEGORIES.png
+│   ├── DASHBOARD.png
+│   ├── PRODUCT.png
+│   ├── STOCK-MOVEMENT.png
+│   ├── SUPPLIER.png
+│   └── USER.png
 ├── backend/
 │   ├── .env.demo.example
 │   ├── .env.example
@@ -497,7 +513,6 @@ The idempotent, atomic seed command (`python -m app.demo_seed`) prompts securely
 
 ## Future Improvements
 
-- Add real application screenshots to `docs/screenshots/`
 - Verify Content Security Policy behavior interactively across all browser flows
 - Add server-side category search and pagination for large catalogs
 - Add token revocation or shorter-lived refresh-token handling
